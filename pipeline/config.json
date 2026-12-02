@@ -1,10 +1,11 @@
 {
   "seed": 42,
   "tesis": {
-    "subsets": 30,
+    "subsets": 60,
     "images_per_subset": 15,
-    "min_bcc_per_subset": 5,
-    "repeat_across_subsets": true
+    "bcc_per_subset": 5,
+    "non_bcc_per_subset": 10,
+    "repeat_across_subsets": false
   },
   "splits": {
     "train": 0.7,
