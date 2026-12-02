@@ -164,7 +164,7 @@ def load_train_labels(data_dir: Path) -> pd.Series:
     return labels
 
 
-def pick_subset(rng: random.Random, bcc_ids: list, rest_ids: list, n_bcc: int, n_total: int) -> list:
+def pick_subset(rng: random.Random, bcc_ids: list, rest_ids: list, n_bcc: int, n_total: int, repeat: bool = True) -> list:
     """Extrae un subconjunto: n_bcc ids BCC + (n_total - n_bcc) ids no-BCC, barajados.
 
     Parámetros
@@ -206,12 +206,22 @@ def pick_subset(rng: random.Random, bcc_ids: list, rest_ids: list, n_bcc: int, n
     Efectos colaterales
     -------------------
     Avanza el estado de rng. No toca archivos.
+    Con `repeat=False` (config "repeat_across_subsets": false) consume los
+    pools: los ids elegidos se retiran de `bcc_ids` / `rest_ids`, de modo que
+    ninguna imagen aparece en dos subconjuntos (muestreo sin reemplazo global).
 
     Globales
     --------
     Ninguna.
     """
-    picks = rng.sample(bcc_ids, n_bcc) + rng.sample(rest_ids, n_total - n_bcc)
+    bcc_picks = rng.sample(bcc_ids, n_bcc)
+    rest_picks = rng.sample(rest_ids, n_total - n_bcc)
+    if not repeat:
+        for p in bcc_picks:
+            bcc_ids.remove(p)
+        for p in rest_picks:
+            rest_ids.remove(p)
+    picks = bcc_picks + rest_picks
     rng.shuffle(picks)
     return picks
 
@@ -276,9 +286,14 @@ def form(data_dir: Path, out_dir: Path, tesis_dir: Path, force: bool) -> int:
     seed = int(cfg["seed"])
     n_subsets = int(cfg["tesis"]["subsets"])
     per_subset = int(cfg["tesis"]["images_per_subset"])
-    min_bcc = int(cfg["tesis"]["min_bcc_per_subset"])
+    tcfg = cfg["tesis"]
+    # Acepta el esquema nuevo (bcc_per_subset + non_bcc_per_subset) y el viejo
+    # (min_bcc_per_subset) sin romper corridas previas.
+    n_bcc = int(tcfg["bcc_per_subset"]) if "bcc_per_subset" in tcfg else int(tcfg["min_bcc_per_subset"])
+    min_bcc = n_bcc   # alias para el recibo (bcc_per_subset_min)
+    repeat = bool(tcfg.get("repeat_across_subsets", True))
     print(f"config: seed={seed} subsets={n_subsets} x {per_subset} "
-          f"(min BCC={min_bcc})")
+          f"(BCC={n_bcc}, repeat={repeat})")
 
     labels = load_train_labels(data_dir)
     bcc_ids = labels[labels == "BCC"].index.tolist()
@@ -292,7 +307,7 @@ def form(data_dir: Path, out_dir: Path, tesis_dir: Path, force: bool) -> int:
     rng = random.Random(seed)
     subset_picks = {}   # subset_id -> lista de picks de ese subconjunto (orden subset_01..30)
     for i in range(1, n_subsets + 1):
-        subset_picks[f"subset_{i:02d}"] = pick_subset(rng, bcc_ids, rest_ids, min_bcc, per_subset)
+        subset_picks[f"subset_{i:02d}"] = pick_subset(rng, bcc_ids, rest_ids, n_bcc, per_subset, repeat)
 
     # Copia las imágenes del zip de training una entrada a la vez. Sin
     # extracción masiva: solo se escriben los picks (~450, menos únicos).
@@ -436,7 +451,8 @@ def verificar(manifest_path: Path, data_dir: Path, tesis_dir: Path) -> int:
     """
     t0 = time.time()
     cfg = json.loads(CONFIG_PATH.read_text())
-    min_bcc = int(cfg["tesis"]["min_bcc_per_subset"])
+    tcfg = cfg["tesis"]
+    min_bcc = int(tcfg["bcc_per_subset"]) if "bcc_per_subset" in tcfg else int(tcfg["min_bcc_per_subset"])
     per_subset = int(cfg["tesis"]["images_per_subset"])
     n_subsets = int(cfg["tesis"]["subsets"])
 
@@ -454,7 +470,7 @@ def verificar(manifest_path: Path, data_dir: Path, tesis_dir: Path) -> int:
         print(("OK  " if cond else "FAIL") + "  " + msg)
         ok = ok and cond
 
-    check(len(df) == n_subsets * per_subset, f"{n_subsets * per_subset} filas (450)")
+    check(len(df) == n_subsets * per_subset, f"{n_subsets * per_subset} filas")
     check(set(df["subset_id"]) == {f"subset_{i:02d}" for i in range(1, n_subsets + 1)},
           f"{n_subsets} subconjuntos válidos")
     check(df.groupby("subset_id").size().eq(per_subset).all(), f"{per_subset} imágenes por subconjunto")
